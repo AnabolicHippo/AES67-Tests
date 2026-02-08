@@ -453,3 +453,107 @@ File: aes67-music-recording.wav
 3. **Stereo Mix device naming** - The full device name includes the audio chipset (e.g., "Realtek(R) Audio") and must be used exactly
 
 4. **End-to-end pipeline verified** - Successfully demonstrated Windows → AES67 → Recording workflow
+
+---
+
+## Session: 2026-02-08 (Part 4) - Fix External Audio Mode + Dashboard Listen Button
+
+### Objectives
+
+1. Fix `AUDIO_SOURCE=external` mode so Windows system audio reaches the sender container
+2. Add a "Listen Now" button to the dashboard so you can hear the stream in the browser
+
+### Problem Analysis: External Audio Not Working
+
+With `AUDIO_SOURCE=external`, the sender starts a GStreamer pipeline listening on UDP port 15004 for raw PCM audio from the Windows host. The PowerShell script (`scripts/stream_windows_audio.ps1`) captures system audio via FFmpeg and sends it to `127.0.0.1:15004`.
+
+**Root cause:** Both sender and receiver used `network_mode: host`, which on Docker Desktop for Windows means they run inside the Docker Desktop Linux VM — NOT on the Windows host's network. UDP packets sent to Windows `127.0.0.1:15004` never reach the container's `udpsrc` listening on the VM's port 15004. Docker Desktop does not reliably forward UDP with host networking.
+
+### Solution: Bridge Networking
+
+Replaced `network_mode: host` with a custom Docker bridge network (`aes67-net`). Bridge networking gives us proper port forwarding via Docker Desktop, while multicast between containers on the same bridge still works.
+
+### Changes Made
+
+#### 1. docker-compose.yml — Network architecture overhaul
+
+- Removed `network_mode: host` from sender and receiver
+- Created custom bridge network `aes67-net`
+- Added all 3 containers (sender, receiver, dashboard) to `aes67-net`
+- Added `ports: "15004:15004/udp"` to sender — Docker Desktop properly forwards this with bridge networking
+- Changed receiver's `PTP_MASTER_IP` from `127.0.0.1` to `sender` (Docker DNS resolves service names on custom networks)
+- Added `AUDIO_STREAM_HOST=receiver` and `AUDIO_STREAM_PORT=8081` env vars to dashboard for audio proxy
+
+#### 2. receiver/entrypoint.sh — Audio stream server
+
+Added a GStreamer pipeline that transcodes the RTP multicast stream to Ogg/Vorbis and serves it via `tcpserversink` on port 8081:
+
+```bash
+gst-launch-1.0 \
+    udpsrc address=$MULTICAST_ADDR port=$RTP_PORT auto-multicast=true \
+        caps="application/x-rtp,..." \
+    ! rtpL24depay ! audioconvert ! vorbisenc quality=0.3 \
+    ! oggmux ! tcpserversink host=0.0.0.0 port=8081
+```
+
+- Process is `disown`ed so a failure won't crash the receiver (non-critical feature)
+- Added `$AUDIO_PID` to cleanup function
+- Added audio stream port to status output
+
+#### 3. receiver/monitor/dashboard_server.py — Audio proxy endpoint
+
+Added `/audio` route that proxies the receiver's TCP audio stream as HTTP:
+
+- Connects to `receiver:8081` via TCP socket (Docker DNS on bridge network)
+- Sends HTTP response with `Content-Type: audio/ogg`
+- Forwards raw Ogg/Vorbis bytes to the browser
+- Returns 502 if the audio stream server is unavailable
+
+#### 4. receiver/monitor/dashboard.html — Listen button UI
+
+- Added styled "Listen" / "Stop" toggle button between the meters and info panel
+- Uses HTML5 `<audio>` element pointing to `/audio`
+- Button turns green when active, shows play/stop icons
+- Matches existing dark theme styling
+
+### How It Works Now
+
+```
+Windows (PowerShell + FFmpeg)
+    ↓ UDP raw PCM to 127.0.0.1:15004
+Docker Desktop port forwarding (bridge network)
+    ↓
+Sender container (udpsrc:15004 → audioconvert → rtpL24pay → udpsink multicast)
+    ↓ RTP L24 multicast on 239.69.0.1:5004
+Receiver container
+    ├── PipeWire (SAP discovery → RTP receive)
+    ├── Monitor (GStreamer level → state.json)
+    └── Audio stream server (RTP → Vorbis → Ogg → tcpserversink:8081)
+            ↓ TCP
+Dashboard container (proxy /audio → receiver:8081)
+    ↓ HTTP audio/ogg
+Browser <audio> element (Listen button)
+```
+
+### Testing Instructions
+
+1. Rebuild and restart:
+   ```
+   docker compose up --build
+   ```
+
+2. Run the PowerShell script on Windows to stream system audio:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File ".\scripts\stream_windows_audio.ps1"
+   ```
+
+3. Open `http://localhost:8080` — dashboard should show audio levels
+4. Click **Listen** to hear the stream in the browser
+
+### Key Lessons
+
+1. **`network_mode: host` on Docker Desktop for Windows** runs in the Linux VM, not on the Windows host network — UDP port forwarding does not work
+2. **Custom bridge networks** with explicit `ports:` mappings are the reliable way to get traffic from Windows into Docker Desktop containers
+3. **Multicast works on Docker bridge networks** between containers on the same custom network — no need for host networking
+4. **`tcpserversink`** in GStreamer handles stream headers automatically, resending them to new TCP clients so Ogg/Vorbis streaming works correctly
+5. **`disown`** in bash removes a process from the job table so `wait -n` won't trigger if it exits — useful for non-critical background services

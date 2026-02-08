@@ -12,6 +12,7 @@ import socket
 import threading
 import time
 from http.server import HTTPServer, BaseHTTPRequestHandler
+from socketserver import ThreadingMixIn
 from pathlib import Path
 
 MONITOR_PORT = int(os.environ.get('MONITOR_PORT', '8080'))
@@ -156,8 +157,10 @@ def main():
     poller = threading.Thread(target=poll_state, daemon=True)
     poller.start()
 
-    server = HTTPServer(('0.0.0.0', MONITOR_PORT), DashboardHandler)
-    server.daemon_threads = True
+    class ThreadingHTTPServer(ThreadingMixIn, HTTPServer):
+        daemon_threads = True
+
+    server = ThreadingHTTPServer(('0.0.0.0', MONITOR_PORT), DashboardHandler)
     server.serve_forever()
 
 

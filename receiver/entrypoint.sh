@@ -97,11 +97,16 @@ echo "[AUDIO] Starting audio stream server on port $AUDIO_STREAM_PORT..."
 gst-launch-1.0 \
     udpsrc address=${MULTICAST_ADDR} port=${RTP_PORT} auto-multicast=true \
         caps="application/x-rtp,media=audio,clock-rate=${SAMPLE_RATE},encoding-name=L24,channels=${CHANNELS},payload=96" \
+    ! rtpjitterbuffer latency=100 \
     ! rtpL24depay \
     ! audioconvert \
+    ! audioresample \
+    ! queue max-size-buffers=0 max-size-time=3000000000 max-size-bytes=0 \
     ! vorbisenc quality=0.3 \
     ! oggmux \
+    ! queue max-size-buffers=0 max-size-time=3000000000 max-size-bytes=0 \
     ! tcpserversink host=0.0.0.0 port=${AUDIO_STREAM_PORT} \
+        recover-policy=keyframe sync-method=latest-keyframe \
     &
 AUDIO_PID=$!
 disown $AUDIO_PID  # non-critical: don't let this crash the receiver

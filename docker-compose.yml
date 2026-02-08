@@ -40,7 +40,7 @@ services:
       - ENCODING=L24
       - STREAM_NAME=AES67-GStreamer-TestTone
       - PTP_DOMAIN=0
-      - AUDIO_SOURCE=external      # tone | external | file
+      - AUDIO_SOURCE=external          # tone | external | file
       # - AUDIO_FILE=/audio-input/test-audio.wav  # used when AUDIO_SOURCE=file
       # - UDP_PORT=15004                          # used when AUDIO_SOURCE=external
     command: /entrypoint.sh

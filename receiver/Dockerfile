@@ -24,6 +24,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     gstreamer1.0-tools \
     gstreamer1.0-plugins-base \
     gstreamer1.0-plugins-good \
+    gstreamer1.0-plugins-bad \
     # SoX for quick audio verification
     sox \
     # Network debugging
@@ -39,7 +40,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Create runtime directories
-RUN mkdir -p /run/user/0 /run/dbus /data \
+RUN mkdir -p /run/user/0 /run/dbus /data /monitor-data \
     && chmod 700 /run/user/0
 
 # Copy configs and scripts
@@ -55,6 +56,6 @@ COPY monitor/                  /usr/local/lib/aes67-monitor/
 RUN chmod +x /entrypoint.sh /usr/local/bin/verify_stream.sh \
              /usr/local/lib/aes67-monitor/monitor.py
 
-EXPOSE 5004/udp 9875/udp 319/udp 320/udp 8080/tcp
+EXPOSE 5004/udp 9875/udp 319/udp 320/udp 8081/tcp
 
 CMD ["/entrypoint.sh"]

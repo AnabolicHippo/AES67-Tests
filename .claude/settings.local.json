@@ -35,7 +35,8 @@
       "Bash(wsl --list:*)",
       "Bash(wsl -d docker-desktop -- sh -c \"wget -qO- http://localhost:8080/ | head -c 100\")",
       "Bash(wsl -d docker-desktop -- ss -tlnp)",
-      "Bash(wsl:*)"
+      "Bash(wsl:*)",
+      "Bash(curl:*)"
     ]
   }
 }

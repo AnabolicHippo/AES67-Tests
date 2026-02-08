@@ -49,6 +49,7 @@ state = {
     'channels': CHANNELS,
 }
 state_lock = threading.Lock()
+file_write_lock = threading.Lock()
 
 
 def write_state():
@@ -56,10 +57,11 @@ def write_state():
     try:
         with state_lock:
             data = json.dumps(state)
-        tmp = STATE_FILE + '.tmp'
-        with open(tmp, 'w') as f:
-            f.write(data)
-        os.replace(tmp, STATE_FILE)
+        with file_write_lock:
+            tmp = STATE_FILE + '.tmp'
+            with open(tmp, 'w') as f:
+                f.write(data)
+            os.replace(tmp, STATE_FILE)
     except Exception as e:
         print(f"[MONITOR] Error writing state: {e}", flush=True)
 
