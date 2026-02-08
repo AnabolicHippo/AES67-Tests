@@ -275,3 +275,181 @@ Container logs show successful RTP source creation:
 1. `docker-compose.yml` - Changed to `network_mode: host`
 2. `receiver/pipewire-aes67.conf` - Added adapter module, SPA libs, fixed core.name
 3. `receiver/entrypoint.sh` - Added `PIPEWIRE_REMOTE=pipewire-0` export
+
+---
+
+## Session: 2026-02-08 (Part 3) - Windows Audio Streaming
+
+### Objective
+
+Stream live Windows system audio through the AES67 pipeline and record it on the receiver.
+
+### Architecture
+
+```
+Windows Audio (Stereo Mix)
+    ↓ [FFmpeg capture to WAV]
+audio-input/my-music.wav
+    ↓ [Docker volume mount]
+Sender Container (GStreamer)
+    ↓ [RTP L24 encoding]
+AES67 Multicast (239.69.0.1:5004)
+    ↓ [SAP discovery + PipeWire/GStreamer]
+Receiver Container
+    ↓ [GStreamer recording]
+/data/aes67-music-recording.wav
+    ↓ [docker cp]
+Windows filesystem
+```
+
+### Setup Steps
+
+#### 1. Install FFmpeg on Windows
+
+```powershell
+winget install ffmpeg
+```
+
+#### 2. Enable Windows Stereo Mix
+
+1. Right-click speaker icon in system tray → Sounds
+2. Go to "Recording" tab
+3. Right-click empty area → "Show Disabled Devices"
+4. Right-click "Stereo Mix" → Enable
+
+#### 3. Add Shared Volume for Audio Input
+
+Updated `docker-compose.yml`:
+```yaml
+sender:
+  volumes:
+    - ./audio-input:/audio-input
+```
+
+#### 4. Create File Playback Script
+
+Created `sender/play_file.sh`:
+```bash
+#!/bin/bash
+AUDIO_FILE="${1:-/audio-input/test-audio.wav}"
+IFACE=$(ip -o -4 route show to default | awk '{print $5}' | head -1)
+
+gst-launch-1.0 -v \
+    filesrc location="$AUDIO_FILE" \
+    ! wavparse ! audioconvert ! audioresample \
+    ! audio/x-raw,format=S24BE,rate=48000,channels=2,layout=interleaved \
+    ! rtpL24pay pt=96 min-ptime=1000000 max-ptime=1000000 \
+    ! udpsink host=239.69.0.1 port=5004 auto-multicast=true ttl=32 sync=true
+```
+
+### Issues Encountered
+
+#### Issue 1: FFmpeg Can't Find Audio Devices via Git Bash
+
+Running FFmpeg through Git Bash/MSYS couldn't enumerate DirectShow devices:
+```
+[dshow @ ...] Could not enumerate audio only devices (or none found).
+```
+
+**Solution:** Run FFmpeg via PowerShell instead, which has proper Windows integration.
+
+#### Issue 2: Device Name Discovery
+
+The Stereo Mix device had a full name that needed to be discovered:
+```
+"Stereo Mix (Realtek(R) Audio)"
+```
+
+**Solution:** Created PowerShell script to list devices and use exact name.
+
+#### Issue 3: Network Isolation Between Windows and Docker
+
+Multicast from Windows to Docker Desktop doesn't work due to VM network isolation.
+
+**Solution:** File-based approach:
+1. Capture audio to WAV file on Windows
+2. Mount file into sender container via Docker volume
+3. Play file through GStreamer in container
+
+### Final Scripts
+
+#### scripts/capture-realtek.ps1
+```powershell
+$ffmpeg = "C:\Users\...\ffmpeg.exe"
+$outputFile = "D:\Work Tests\AES67 Tests\audio-input\my-music.wav"
+
+& $ffmpeg -y -f dshow -i "audio=Stereo Mix (Realtek(R) Audio)" `
+    -t 20 -ar 48000 -ac 2 -c:a pcm_s16le $outputFile
+```
+
+### Verification Results
+
+#### Windows Audio Capture
+```
+Input: Stereo Mix (Realtek(R) Audio)
+Duration: 20 seconds
+Output: 3.66 MB WAV file (48kHz, stereo, 16-bit)
+```
+
+#### AES67 Stream Recording
+```
+Receiver captured: 6.83 MB
+Format: 48kHz, stereo, 16-bit PCM
+File: aes67-music-recording.wav
+```
+
+### Final State
+
+| Step | Status | Details |
+|------|--------|---------|
+| Windows audio capture | ✓ | Via Stereo Mix + FFmpeg |
+| File mount to sender | ✓ | Docker volume at /audio-input |
+| AES67 RTP streaming | ✓ | 239.69.0.1:5004, L24 encoding |
+| PipeWire SAP discovery | ✓ | Auto-detected stream |
+| Receiver recording | ✓ | GStreamer to WAV |
+| Copy to Windows | ✓ | docker cp to local filesystem |
+
+### Files Created
+
+1. `audio-input/` - Directory for Windows audio files
+2. `sender/play_file.sh` - GStreamer file-to-AES67 script
+3. `scripts/capture-realtek.ps1` - Windows audio capture script
+4. `scripts/capture-now.ps1` - Auto-detect audio device script
+5. `aes67-music-recording.wav` - Final recorded output
+
+### Usage Instructions
+
+**To stream Windows audio through AES67:**
+
+1. Capture audio (while music is playing):
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File "D:\Work Tests\AES67 Tests\scripts\capture-realtek.ps1"
+   ```
+
+2. Stream through AES67:
+   ```bash
+   docker exec aes67-sender /audio-input/play_file.sh /audio-input/my-music.wav
+   ```
+
+3. Record on receiver:
+   ```bash
+   docker exec aes67-receiver bash -c "timeout 20 gst-launch-1.0 \
+       udpsrc address=239.69.0.1 port=5004 auto-multicast=true \
+       caps='application/x-rtp,media=audio,clock-rate=48000,encoding-name=L24,channels=2,payload=96' \
+       ! rtpL24depay ! audioconvert ! wavenc ! filesink location=/data/recording.wav"
+   ```
+
+4. Copy recording to Windows:
+   ```bash
+   docker cp aes67-receiver:/data/recording.wav ./my-recording.wav
+   ```
+
+### Key Lessons
+
+1. **Windows audio capture requires native Windows tools** - Git Bash/MSYS can't access DirectShow devices properly; use PowerShell instead
+
+2. **Docker Desktop network isolation** - Windows cannot send multicast directly to Docker containers; file-based transfer is a reliable workaround
+
+3. **Stereo Mix device naming** - The full device name includes the audio chipset (e.g., "Realtek(R) Audio") and must be used exactly
+
+4. **End-to-end pipeline verified** - Successfully demonstrated Windows → AES67 → Recording workflow

@@ -12,7 +12,22 @@
       "Bash(MSYS_NO_PATHCONV=1 docker run --rm --network=host -e XDG_RUNTIME_DIR=/run/user/0 aes67tests-receiver bash -c \"mkdir -p /run/user/0 && timeout 5 pipewire -c /etc/pipewire/pipewire-aes67.conf 2>&1 || echo ''PipeWire exited''\")",
       "Bash(MSYS_NO_PATHCONV=1 docker run --rm --network=host -e XDG_RUNTIME_DIR=/run/user/0 aes67tests-receiver bash -c \"mkdir -p /run/user/0 && chmod 700 /run/user/0 && timeout 10 pipewire -c /etc/pipewire/pipewire-aes67.conf 2>&1 || echo ''PipeWire exited''\")",
       "Bash(MSYS_NO_PATHCONV=1 docker run:*)",
-      "Bash(MSYS_NO_PATHCONV=1 docker exec:*)"
+      "Bash(MSYS_NO_PATHCONV=1 docker exec:*)",
+      "Bash(ffmpeg:*)",
+      "Bash(where:*)",
+      "Bash(winget install:*)",
+      "Bash(\"/c/Users/ScottForward/AppData/Local/Microsoft/WinGet/Packages/Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe/ffmpeg-8.0.1-full_build/bin/ffmpeg.exe\" -list_devices true -f dshow -i dummy)",
+      "Bash(cmd.exe /c \"\"\"C:\\\\Users\\\\ScottForward\\\\AppData\\\\Local\\\\Microsoft\\\\WinGet\\\\Packages\\\\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\\\\ffmpeg-8.0.1-full_build\\\\bin\\\\ffmpeg.exe\"\" -list_devices true -f dshow -i dummy 2>&1\")",
+      "Bash(powershell.exe -Command \"& ''C:\\\\Users\\\\ScottForward\\\\AppData\\\\Local\\\\Microsoft\\\\WinGet\\\\Packages\\\\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\\\\ffmpeg-8.0.1-full_build\\\\bin\\\\ffmpeg.exe'' -list_devices true -f dshow -i dummy 2>&1\")",
+      "Bash(ping:*)",
+      "Bash(wsl.exe -l:*)",
+      "Bash(powershell.exe -Command \"\n$ffmpeg = ''C:\\\\Users\\\\ScottForward\\\\AppData\\\\Local\\\\Microsoft\\\\WinGet\\\\Packages\\\\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\\\\ffmpeg-8.0.1-full_build\\\\bin\\\\ffmpeg.exe''\nWrite-Host ''Listing audio devices...''\n& $ffmpeg -list_devices true -f dshow -i dummy 2>&1 | Select-String -Pattern ''audio|Audio|microphone|Microphone|Stereo|WASAPI''\n\")",
+      "Bash(powershell.exe:*)",
+      "Bash(FFMPEG=\"/c/Users/ScottForward/AppData/Local/Microsoft/WinGet/Packages/Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe/ffmpeg-8.0.1-full_build/bin/ffmpeg.exe\")",
+      "Bash(__NEW_LINE_9a6ef148deee0007__ echo \"=== Capturing 20 seconds of Windows audio via Stereo Mix ===\")",
+      "Bash(__NEW_LINE_9a6ef148deee0007__ \"$FFMPEG\" -y -f dshow -i \"audio=Stereo Mix\" -t 20 -ar 48000 -ac 2 -c:a pcm_s16le \"D:/Work Tests/AES67 Tests/audio-input/my-music.wav\")",
+      "Bash(__NEW_LINE_9a6ef148deee0007__ echo \"\")",
+      "Bash(start \"\" \"D:\\\\Work Tests\\\\AES67 Tests\\\\aes67-music-recording.wav\")"
     ]
   }
 }

@@ -27,6 +27,7 @@ services:
       - SYS_NICE           # real-time scheduling
     volumes:
       - ./scripts:/scripts:ro
+      - ./audio-input:/audio-input    # for receiving audio from Windows
     environment:
       - MULTICAST_ADDR=239.69.0.1
       - RTP_PORT=5004
