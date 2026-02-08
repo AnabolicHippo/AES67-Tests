@@ -133,9 +133,145 @@ docker exec aes67-receiver bash -c "timeout 6 gst-launch-1.0 \
 4. **GStreamer's udpsrc works differently** - It can receive multicast even when PipeWire's modules cannot
 5. **Exit code 144 = signal 16 (128 + 16)** - Or could indicate a specific application error
 
-### Next Steps
+---
 
-To get PipeWire RTP working in Docker, options include:
-1. Use `--network=host` to bypass Docker's network namespace
-2. Use a macvlan network for proper L2 multicast support
-3. Use a custom bridge with explicit multicast configuration
+## Session: 2026-02-08 (Part 2) - Host Networking Solution
+
+### Objective
+
+Enable PipeWire RTP receive functionality using `network_mode: host`.
+
+### Changes Made
+
+#### 1. Updated docker-compose.yml for Host Networking
+
+Changed both services from bridge network to host network:
+```yaml
+services:
+  sender:
+    network_mode: host
+    # Removed: networks, ipv4_address
+
+  receiver:
+    network_mode: host
+    environment:
+      - PTP_MASTER_IP=127.0.0.1  # Updated for host networking
+```
+
+#### 2. Restored PipeWire RTP Configuration
+
+Re-enabled the rtp-sap module in `pipewire-aes67.conf`.
+
+### Issues Encountered
+
+#### Issue 1: "Host is down" Error Persisted Initially
+
+Even with host networking, the initial error remained. Investigation revealed:
+
+**Root Cause:** The rtp-sap module was trying to connect to `pipewire-0` socket, but our daemon was named `pipewire-aes67` (via `core.name` setting).
+
+**Solution:** Set `PIPEWIRE_REMOTE=pipewire-0` environment variable and changed `core.name = pipewire-0` in the config.
+
+#### Issue 2: "No adapter factory found"
+
+After fixing the socket name, a new error appeared:
+```
+[E] pw.stream | no adapter factory found
+[E] pw.stream | can't make node: No such file or directory
+```
+
+**Root Cause:** Missing SPA libraries and adapter module.
+
+**Solution:** Added to `pipewire-aes67.conf`:
+```
+context.spa-libs = {
+    audio.convert.* = audioconvert/libspa-audioconvert
+    support.*       = support/libspa-support
+    api.alsa.*      = alsa/libspa-alsa
+    api.v4l2.*      = v4l2/libspa-v4l2
+    api.libcamera.* = libcamera/libspa-libcamera
+    api.bluez5.*    = bluez5/libspa-bluez5
+    api.vulkan.*    = vulkan/libspa-vulkan
+    api.jack.*      = jack/libspa-jack
+    adapter         = adapter/libspa-adapter
+}
+
+context.modules = [
+    { name = libpipewire-module-protocol-native }
+    { name = libpipewire-module-client-node }
+    { name = libpipewire-module-adapter }  # Added
+    { name = libpipewire-module-rtp-sap ... }
+]
+```
+
+#### Issue 3: MSYS Path Translation
+
+Commands run through Git Bash were mangling Linux paths:
+```
+unable to open lockfile 'C:/Program Files/Git/run/user/0/pipewire-aes67.lock'
+```
+
+**Solution:** Use `MSYS_NO_PATHCONV=1` prefix or run commands inside the container with `bash -c`.
+
+### Final Configuration
+
+#### receiver/entrypoint.sh
+Added environment variable:
+```bash
+export PIPEWIRE_REMOTE=pipewire-0
+```
+
+#### receiver/pipewire-aes67.conf
+Key settings:
+```
+context.properties = {
+    core.daemon = true
+    core.name   = pipewire-0  # Must match PIPEWIRE_REMOTE
+    ...
+}
+
+context.modules = [
+    { name = libpipewire-module-protocol-native }
+    { name = libpipewire-module-client-node }
+    { name = libpipewire-module-adapter }
+    { name = libpipewire-module-rtp-sap ... }
+]
+```
+
+### Verification
+
+Container logs show successful RTP source creation:
+```
+[I] mod.rtp-sap | loading new RTP source
+[I] pw.module | name:libpipewire-module-rtp-source args:{"source.ip" = "239.69.0.1", ...}
+[I] spa.audioconvert | ... channel mixing configured
+[I] pw.node | (AES67-GStreamer-TestTone-0) creating -> suspended
+[I] mod.rtp-source | Successfully loaded module-rtp-source
+```
+
+### Final State
+
+| Component | Status | Notes |
+|-----------|--------|-------|
+| aes67-sender | Running | PTP master + GStreamer RTP + SAP announcer |
+| aes67-receiver | Running | PTP slave + PipeWire with RTP-SAP |
+| RTP multicast | Working | 239.69.0.1:5004 |
+| SAP discovery | Working | PipeWire auto-discovers streams |
+| PipeWire RTP receive | **Working** | Node created: AES67-GStreamer-TestTone-0 |
+| PTP sync | Working | Software timestamping |
+
+### Key Lessons
+
+1. **Host networking on Docker Desktop (Windows/macOS)** connects to the Docker VM's network, not the actual host - but it still provides better multicast support than bridge networks
+
+2. **PipeWire socket naming is critical** - The `core.name` config and `PIPEWIRE_REMOTE` environment variable must match for modules to connect
+
+3. **The adapter module is required** for RTP source nodes to be created - it provides the audio format conversion factory
+
+4. **MSYS/Git Bash path translation** can break Docker commands - use `MSYS_NO_PATHCONV=1` or wrap commands in `bash -c`
+
+### Files Modified
+
+1. `docker-compose.yml` - Changed to `network_mode: host`
+2. `receiver/pipewire-aes67.conf` - Added adapter module, SPA libs, fixed core.name
+3. `receiver/entrypoint.sh` - Added `PIPEWIRE_REMOTE=pipewire-0` export

@@ -1,16 +1,14 @@
-version: "3.8"
-
 # =============================================================================
-# AES67 Docker Test Lab
+# AES67 Docker Test Lab (Host Network Mode)
 # =============================================================================
-# Two containers on a shared network:
+# Two containers using host networking for proper multicast support:
 #   1. sender   – GStreamer generates a 1kHz test tone as AES67 RTP multicast
 #                  + PTP grandmaster + SAP announcement
 #   2. receiver – PipeWire receives the AES67 stream via SAP discovery
 #                  + PTP slave
 #
-# Both use software PTP timestamping (-S) since Docker containers don't have
-# access to hardware PTP clocks. This is fine for a test/demo environment.
+# Using --network=host to bypass Docker's bridge network multicast limitations.
+# Both containers share the host's network namespace.
 # =============================================================================
 
 services:
@@ -23,9 +21,7 @@ services:
       dockerfile: Dockerfile
     container_name: aes67-sender
     hostname: aes67-sender
-    networks:
-      aes67net:
-        ipv4_address: 172.30.0.10
+    network_mode: host
     cap_add:
       - NET_ADMIN          # needed for multicast / IGMP
       - SYS_NICE           # real-time scheduling
@@ -39,7 +35,6 @@ services:
       - ENCODING=L24
       - STREAM_NAME=AES67-GStreamer-TestTone
       - PTP_DOMAIN=0
-    # Keep container running so we can exec into it
     command: /entrypoint.sh
 
   # -------------------------------------------------------------------------
@@ -51,9 +46,7 @@ services:
       dockerfile: Dockerfile
     container_name: aes67-receiver
     hostname: aes67-receiver
-    networks:
-      aes67net:
-        ipv4_address: 172.30.0.20
+    network_mode: host
     cap_add:
       - NET_ADMIN
       - SYS_NICE
@@ -62,23 +55,11 @@ services:
       - receiver-data:/data       # persist captured audio for inspection
     environment:
       - PTP_DOMAIN=0
-      - PTP_MASTER_IP=172.30.0.10
+      # With host networking, use localhost or let PTP auto-discover
+      - PTP_MASTER_IP=127.0.0.1
     depends_on:
       - sender
     command: /entrypoint.sh
-
-# ---------------------------------------------------------------------------
-# Network – bridge with multicast support
-# ---------------------------------------------------------------------------
-networks:
-  aes67net:
-    driver: bridge
-    ipam:
-      config:
-        - subnet: 172.30.0.0/24
-          gateway: 172.30.0.1
-    driver_opts:
-      com.docker.network.bridge.enable_ip_masquerade: "true"
 
 volumes:
   receiver-data:

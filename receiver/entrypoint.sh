@@ -56,8 +56,9 @@ echo "[PTP]  ptp4l slave started (PID: $PTP_PID)"
 # ---- Start PipeWire in AES67 mode ----
 echo "[PW]   Starting PipeWire AES67..."
 
-# PipeWire needs XDG_RUNTIME_DIR
+# PipeWire needs XDG_RUNTIME_DIR and PIPEWIRE_REMOTE
 export XDG_RUNTIME_DIR=/run/user/0
+export PIPEWIRE_REMOTE=pipewire-0
 
 # Start PipeWire with our AES67 config
 # We use the -c flag to point to our custom config
