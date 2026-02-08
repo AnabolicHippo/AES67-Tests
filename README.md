@@ -1,69 +1,89 @@
 # AES67 Docker Test Lab
 
-A self-contained Docker environment for testing AES67 audio-over-IP streams with a **GStreamer sender** and **PipeWire receiver**.
+A self-contained Docker environment for testing AES67 audio-over-IP streams with a **GStreamer sender**, **PipeWire receiver**, and **web dashboard** for real-time monitoring and listening.
 
 ## Architecture
 
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│                    Docker Network: aes67net                      │
-│                      172.30.0.0/24                               │
-│                                                                  │
-│  ┌──────────────────────┐       ┌──────────────────────────┐    │
-│  │   aes67-sender       │       │   aes67-receiver          │    │
-│  │   172.30.0.10        │       │   172.30.0.20             │    │
-│  │                      │       │                           │    │
-│  │  ┌────────────────┐  │  PTP  │  ┌─────────────────────┐ │    │
-│  │  │ ptp4l (master)  │──┼──────┼──│ ptp4l (slave)        │ │    │
-│  │  └────────────────┘  │       │  └─────────────────────┘ │    │
-│  │                      │       │                           │    │
-│  │  ┌────────────────┐  │  SAP  │  ┌─────────────────────┐ │    │
-│  │  │ SAP Announcer   │──┼──────┼──│ PipeWire rtp-sap     │ │    │
-│  │  │ (Python)        │  │       │  │ (auto-discovery)     │ │    │
-│  │  └────────────────┘  │       │  └─────────────────────┘ │    │
-│  │                      │       │                           │    │
-│  │  ┌────────────────┐  │  RTP  │  ┌─────────────────────┐ │    │
-│  │  │ GStreamer       │──┼──────┼──│ PipeWire rtp-source   │ │    │
-│  │  │ audiotestsrc    │  │ L24  │  │                       │ │    │
-│  │  │ → rtpL24pay     │  │48kHz │  │ Also: GStreamer for   │ │    │
-│  │  │ → UDP multicast │  │ 2ch  │  │ direct verification   │ │    │
-│  │  └────────────────┘  │       │  └─────────────────────┘ │    │
-│  └──────────────────────┘       └──────────────────────────┘    │
-│                                                                  │
-│  Multicast Groups:                                               │
-│    239.69.0.1:5004     – RTP audio stream                       │
-│    224.2.127.254:9875  – SAP announcements                      │
-│    224.0.1.129:319/320 – PTP event/general messages             │
-└─────────────────────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────────────────────┐
+│                    Docker Bridge Network: aes67-net                     │
+│                                                                        │
+│  ┌──────────────────────┐       ┌──────────────────────────────────┐  │
+│  │   aes67-sender       │       │   aes67-receiver                  │  │
+│  │                      │       │                                   │  │
+│  │  ┌────────────────┐  │  PTP  │  ┌─────────────────────────────┐ │  │
+│  │  │ ptp4l (master)  │──┼──────┼──│ ptp4l (slave)                │ │  │
+│  │  └────────────────┘  │       │  └─────────────────────────────┘ │  │
+│  │                      │       │                                   │  │
+│  │  ┌────────────────┐  │  SAP  │  ┌─────────────────────────────┐ │  │
+│  │  │ SAP Announcer   │──┼──────┼──│ PipeWire rtp-sap             │ │  │
+│  │  │ (Python)        │  │       │  │ (auto-discovery)             │ │  │
+│  │  └────────────────┘  │       │  └─────────────────────────────┘ │  │
+│  │                      │       │                                   │  │
+│  │  ┌────────────────┐  │  RTP  │  ┌─────────────────────────────┐ │  │
+│  │  │ GStreamer       │──┼──────┼──│ Monitor (levels → JSON)      │ │  │
+│  │  │ Audio source:   │  │ L24  │  │ Audio stream (Ogg/Vorbis     │ │  │
+│  │  │  tone/external/ │  │48kHz │  │   → tcpserversink:8081)      │ │  │
+│  │  │  file           │  │ 2ch  │  └──────────────┬──────────────┘ │  │
+│  │  └────────────────┘  │       │                  │ TCP            │  │
+│  │         ▲             │       └──────────────────┼───────────────┘  │
+│  │         │ UDP:15004   │                          │                  │
+│  │  (external audio in)  │  ┌───────────────────────┴───────────────┐ │
+│  │                      │  │   aes67-dashboard (:8080)              │ │
+│  └──────────────────────┘  │                                        │ │
+│                            │  SSE events (/events)                  │ │
+│                            │  Audio proxy (/audio → receiver:8081)  │ │
+│                            │  Dashboard UI (/)                      │ │
+│                            └────────────────────────────────────────┘ │
+│                                         │                              │
+│  Multicast Groups:                      │ :8080                        │
+│    239.69.0.1:5004  – RTP audio         │                              │
+│    224.2.127.254:9875 – SAP             │                              │
+│    224.0.1.129:319/320 – PTP            │                              │
+└─────────────────────────────────────────┼──────────────────────────────┘
+                                          │
+                            ┌─────────────┴────────────┐
+                            │  Windows Host             │
+                            │                           │
+                            │  Browser → localhost:8080 │
+                            │  FFmpeg  → UDP :15004     │
+                            └───────────────────────────┘
 ```
+
+## Containers
+
+| Container | Purpose | Exposed Ports |
+|-----------|---------|---------------|
+| **aes67-sender** | PTP master + SAP announcer + GStreamer audio source | `15004/udp` (external audio input) |
+| **aes67-receiver** | PTP slave + PipeWire + audio level monitor + Ogg stream server | (internal only) |
+| **aes67-dashboard** | Web UI with level meters, SSE events, audio listen proxy | `8080/tcp` (dashboard) |
 
 ## AES67 Protocol Stack
 
-This test environment implements the three pillars of AES67:
-
-| Layer              | Protocol        | Implementation             |
-|--------------------|-----------------|----------------------------|
-| **Clock Sync**     | PTPv2 (IEEE 1588-2008) | `linuxptp` (software timestamping) |
-| **Audio Transport**| RTP with L24 PCM | GStreamer `rtpL24pay` → PipeWire `rtp-source` |
-| **Discovery**      | SAP/SDP (RFC 2974/4566) | Python SAP announcer → PipeWire `rtp-sap` |
+| Layer | Protocol | Implementation |
+|-------|----------|----------------|
+| **Clock Sync** | PTPv2 (IEEE 1588-2008) | `linuxptp` (software timestamping) |
+| **Audio Transport** | RTP with L24 PCM | GStreamer `rtpL24pay` → PipeWire `rtp-source` |
+| **Discovery** | SAP/SDP (RFC 2974/4566) | Python SAP announcer → PipeWire `rtp-sap` |
 
 ## Stream Parameters
 
-| Parameter      | Value                    |
-|----------------|--------------------------|
-| Format         | L24 (24-bit PCM, big-endian) |
-| Sample Rate    | 48,000 Hz                |
-| Channels       | 2 (stereo)               |
-| Packet Time    | 1 ms (48 samples/packet) |
-| RTP Payload    | 96 (dynamic)             |
-| Multicast      | 239.69.0.1:5004          |
-| PTP Domain     | 0                        |
+| Parameter | Value |
+|-----------|-------|
+| Format | L24 (24-bit PCM, big-endian) |
+| Sample Rate | 48,000 Hz |
+| Channels | 2 (stereo) |
+| Packet Time | 1 ms (48 samples/packet) |
+| RTP Payload | 96 (dynamic) |
+| Multicast | 239.69.0.1:5004 |
+| PTP Domain | 0 |
 
 ## Prerequisites
 
-- Docker Engine 20.10+ with Docker Compose v2
-- Linux host (recommended — macOS Docker Desktop may have multicast limitations)
+- Docker Desktop (Windows/macOS) or Docker Engine 20.10+ (Linux)
+- Docker Compose v2
 - ~500 MB disk space for images
+- For external audio streaming from Windows: FFmpeg and Stereo Mix enabled
 
 ## Quick Start
 
@@ -74,59 +94,86 @@ docker compose build
 # 2. Start the environment
 docker compose up -d
 
-# 3. Wait ~10 seconds for PTP to sync, then verify
-docker exec aes67-receiver /usr/local/bin/verify_stream.sh
+# 3. Open the dashboard in your browser
+#    http://localhost:8080
 
-# 4. Capture audio to prove it works
-docker exec aes67-receiver timeout 8 gst-launch-1.0 \
-    udpsrc address=239.69.0.1 port=5004 auto-multicast=true \
-      caps="application/x-rtp,media=audio,clock-rate=48000,encoding-name=L24,channels=2,payload=96" \
-    ! rtpL24depay ! audioconvert \
-    ! "audio/x-raw,format=S16LE,rate=48000,channels=2" \
-    ! wavenc ! filesink location=/data/test-capture.wav
-
-# 5. Copy the captured file to your host
-docker cp aes67-receiver:/data/test-capture.wav ./test-capture.wav
-
-# 6. Shut down
+# 4. Shut down
 docker compose down
 ```
 
-Or use the convenience script:
+The dashboard shows real-time audio levels, stream status, and a **Listen** button to hear the audio in your browser.
 
-```bash
-chmod +x scripts/lab.sh
-./scripts/lab.sh build
-./scripts/lab.sh start
-./scripts/lab.sh verify
-./scripts/lab.sh capture
-./scripts/lab.sh stop
+## Audio Source Modes
+
+The sender supports three audio sources, configured via the `AUDIO_SOURCE` environment variable in `docker-compose.yml`:
+
+### `tone` (default for testing)
+
+Generates a 1 kHz sine wave test tone. No external setup required.
+
+```yaml
+- AUDIO_SOURCE=tone
 ```
 
-## Convenience Script Commands
+### `external` (live Windows audio)
 
-| Command       | Description                                    |
-|---------------|------------------------------------------------|
-| `build`       | Build both Docker images                       |
-| `start`       | Start sender and receiver                      |
-| `stop`        | Stop and remove containers                     |
-| `verify`      | Run verification checks on the receiver        |
-| `capture`     | Capture audio from the AES67 stream            |
-| `logs`        | Tail logs from both containers                 |
-| `shell-send`  | Open bash in the sender container              |
-| `shell-recv`  | Open bash in the receiver container            |
-| `tcpdump`     | Capture AES67 network traffic                  |
-| `clean`       | Remove everything including images and volumes |
+Receives raw PCM audio from the Windows host over UDP. Use this to stream live system audio (music, video, etc.) through the AES67 pipeline.
 
-## Debugging
+```yaml
+- AUDIO_SOURCE=external
+```
 
-### Check if RTP packets are flowing
+**Setup:**
+
+1. Enable "Stereo Mix" in Windows Sound settings (Recording tab → right-click → Show Disabled Devices → Enable Stereo Mix)
+2. Install FFmpeg (`winget install Gyan.FFmpeg`)
+3. Start the Docker stack, then run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File ".\scripts\stream_windows_audio.ps1"
+```
+
+This captures system audio via FFmpeg and sends raw PCM to the sender container on UDP port 15004.
+
+### `file` (WAV file playback)
+
+Plays a WAV file mounted into the sender container.
+
+```yaml
+- AUDIO_SOURCE=file
+- AUDIO_FILE=/audio-input/test-audio.wav
+```
+
+Place WAV files in the `audio-input/` directory (mounted as a Docker volume).
+
+## Dashboard
+
+The web dashboard at `http://localhost:8080` provides:
+
+- **Status indicator** — RECEIVING (green), SILENCE (yellow), NO SIGNAL (red)
+- **Level meters** — Real-time RMS and peak levels for left and right channels (dBFS)
+- **Listen button** — Stream audio directly in the browser via Ogg/Vorbis
+- **Stream info** — Multicast address, format, sample rate, packet count, uptime
+
+The dashboard uses Server-Sent Events (SSE) for real-time updates at ~7 Hz.
+
+### How the listen feature works
+
+```
+Receiver: udpsrc (RTP multicast) → rtpL24depay → vorbisenc → oggmux → tcpserversink:8081
+Dashboard: /audio proxy → TCP connect to receiver:8081 → HTTP audio/ogg response
+Browser: <audio> element → plays Ogg/Vorbis stream
+```
+
+## Verification
+
+### Check RTP packets are flowing
 
 ```bash
 docker exec aes67-receiver tcpdump -i any -c 10 'udp port 5004'
 ```
 
-### Check if SAP announcements are arriving
+### Check SAP announcements
 
 ```bash
 docker exec aes67-receiver tcpdump -i any -c 5 'udp port 9875'
@@ -135,47 +182,42 @@ docker exec aes67-receiver tcpdump -i any -c 5 'udp port 9875'
 ### Check PTP sync status
 
 ```bash
-# Sender (master)
-docker exec aes67-sender pmc -u -b 0 'GET CURRENT_DATA_SET'
+# Receiver (slave) – look for rms/max values converging toward 0
+docker logs aes67-receiver 2>&1 | grep "ptp4l"
+```
 
-# Receiver (slave) – look for "master offset" converging toward 0
-docker logs aes67-receiver 2>&1 | grep "master offset"
+### Capture audio to WAV file
+
+```bash
+docker exec aes67-receiver timeout 8 gst-launch-1.0 \
+    udpsrc address=239.69.0.1 port=5004 auto-multicast=true \
+      caps="application/x-rtp,media=audio,clock-rate=48000,encoding-name=L24,channels=2,payload=96" \
+    ! rtpL24depay ! audioconvert \
+    ! "audio/x-raw,format=S16LE,rate=48000,channels=2" \
+    ! wavenc ! filesink location=/data/test-capture.wav
+
+# Copy to host
+docker cp aes67-receiver:/data/test-capture.wav ./test-capture.wav
 ```
 
 ### Inspect PipeWire state
 
 ```bash
-# List all PipeWire objects
 docker exec aes67-receiver pw-dump
-
-# List nodes specifically
 docker exec aes67-receiver pw-cli list-objects Node
-
-# Check PipeWire process
-docker exec aes67-receiver ps aux | grep pipewire
 ```
 
-### Manual GStreamer receive test (bypasses PipeWire)
-
-This is the most reliable way to confirm the RTP stream is valid:
+### Run the verification script
 
 ```bash
-docker exec aes67-receiver gst-launch-1.0 -v \
-    udpsrc address=239.69.0.1 port=5004 auto-multicast=true \
-      caps="application/x-rtp,media=audio,clock-rate=48000,encoding-name=L24,channels=2,payload=96" \
-    ! rtpL24depay \
-    ! audioconvert \
-    ! level interval=500000000 \
-    ! fakesink
+docker exec aes67-receiver /usr/local/bin/verify_stream.sh
 ```
-
-This will print audio level meters to confirm the 1 kHz test tone is being received.
 
 ## Customization
 
 ### Change the test tone
 
-Edit `sender/entrypoint.sh` and modify the GStreamer `audiotestsrc` element:
+Edit the `AUDIO_SOURCE=tone` case in `sender/entrypoint.sh`:
 
 ```bash
 # White noise instead of sine
@@ -183,9 +225,6 @@ audiotestsrc wave=white-noise is-live=true
 
 # 440 Hz tone (concert A)
 audiotestsrc freq=440 is-live=true
-
-# Play a file instead of test tone (add file to sender image)
-filesrc location=/path/to/file.wav ! wavparse
 ```
 
 ### Change stream parameters
@@ -199,61 +238,69 @@ environment:
   - ENCODING=L16          # 16-bit instead of 24-bit
 ```
 
-### Use the manual RTP source instead of SAP discovery
+## Networking
 
-The receiver includes a fallback configuration at
-`receiver/pipewire-aes67.conf.d/manual-rtp-source.conf` that directly
-subscribes to the multicast address without waiting for SAP. To use it,
-the PipeWire config would need to include this file — or you can load a
-manual `rtp-source` module at runtime.
+The lab uses a custom Docker bridge network (`aes67-net`). This design was chosen because:
+
+- **Multicast works** between containers on the same custom bridge network
+- **Docker Desktop port forwarding** works reliably with bridge networking (unlike `network_mode: host` on Windows/macOS, which runs inside the Docker VM)
+- **Service DNS** — containers reference each other by service name (`sender`, `receiver`, `dashboard`)
+
+Port mappings to the Windows host:
+
+| Host Port | Container | Purpose |
+|-----------|-----------|---------|
+| `8080/tcp` | dashboard | Web UI |
+| `15004/udp` | sender | External audio input from Windows |
 
 ## Known Limitations
 
-1. **Software PTP only** — Docker containers don't have access to hardware
-   PTP clocks, so we use `ptp4l -S` (software timestamping). This is fine
-   for testing but won't achieve the sub-microsecond accuracy needed for
-   production AES67 with multiple sources.
+1. **Software PTP only** — Docker containers don't have access to hardware PTP clocks, so we use `ptp4l -S` (software timestamping). Fine for testing but won't achieve production-grade sub-microsecond accuracy.
 
-2. **No hardware audio output** — The receiver captures audio to files or
-   reports levels; there's no speaker output from inside Docker.
+2. **No hardware audio output** — The receiver captures audio to files, reports levels to the dashboard, and streams Ogg/Vorbis for browser playback. There's no direct speaker output from inside Docker.
 
-3. **macOS Docker Desktop** — Multicast between Docker containers may not
-   work reliably on macOS. Linux hosts are recommended.
+3. **PipeWire multicast socket limitation** — PipeWire's `rtp-sap` module can fail with `EHOSTDOWN` on some Docker bridge configurations. The GStreamer-based monitor and audio stream server work reliably as a fallback.
 
-4. **PipeWire AES67 maturity** — PipeWire's AES67 support was verified
-   interoperable with Dante/RAVENNA as of v1.1.0, but the Docker
-   environment (no hardware PTP, no real audio devices) is not a typical
-   deployment. The GStreamer direct receive test is the most reliable
-   verification method.
+4. **External audio requires FFmpeg on Windows** — The `stream_windows_audio.ps1` script requires FFmpeg and an enabled Stereo Mix recording device.
 
 ## File Structure
 
 ```
 aes67-docker-lab/
-├── docker-compose.yml              # Two-container orchestration
-├── README.md                       # This file
+├── docker-compose.yml                  # 3-container orchestration + bridge network
+├── README.md
+├── worklog.md                          # Development log
 ├── sender/
-│   ├── Dockerfile                  # GStreamer + linuxptp + Python
-│   ├── entrypoint.sh               # Starts PTP master, SAP, GStreamer
-│   ├── ptp4l-master.conf           # PTP grandmaster config
-│   └── sap_announcer.py            # SAP/SDP announcement sender
+│   ├── Dockerfile                      # GStreamer + linuxptp + Python
+│   ├── entrypoint.sh                   # PTP master → SAP → audio source
+│   ├── ptp4l-master.conf               # PTP grandmaster config
+│   ├── sap_announcer.py                # SAP/SDP announcement sender
+│   ├── stream_from_external.sh         # UDP PCM input → RTP multicast
+│   └── play_file.sh                    # WAV file → RTP multicast
 ├── receiver/
-│   ├── Dockerfile                  # PipeWire + linuxptp + GStreamer
-│   ├── entrypoint.sh               # Starts PTP slave, PipeWire
-│   ├── ptp4l-slave.conf            # PTP slave config
-│   ├── pipewire-aes67.conf         # PipeWire AES67 main config
-│   ├── pipewire-aes67.conf.d/
-│   │   └── manual-rtp-source.conf  # Fallback manual RTP source
-│   └── verify_stream.sh            # Stream verification script
-└── scripts/
-    └── lab.sh                      # Convenience launcher script
+│   ├── Dockerfile                      # PipeWire + GStreamer + linuxptp
+│   ├── entrypoint.sh                   # PTP slave → PipeWire → monitor → audio stream
+│   ├── ptp4l-slave.conf                # PTP slave config
+│   ├── pipewire-aes67.conf             # PipeWire AES67 main config
+│   ├── pipewire-aes67.conf.d/          # PipeWire config fragments
+│   ├── verify_stream.sh                # Stream verification script
+│   └── monitor/
+│       ├── Dockerfile                  # Python 3.12-slim for dashboard
+│       ├── dashboard_server.py         # Threaded HTTP + SSE + audio proxy
+│       ├── dashboard.html              # Web UI (meters, listen button)
+│       └── monitor.py                  # GStreamer level → state.json
+├── scripts/
+│   ├── lab.sh                          # Convenience launcher script
+│   ├── stream_windows_audio.ps1        # Live Windows audio → UDP to sender
+│   ├── capture-realtek.ps1             # Capture Windows audio to WAV
+│   └── list-audio.ps1                  # List Windows audio devices
+└── audio-input/                        # Mounted into sender for file playback
 ```
 
 ## References
 
-- [AES67 Standard (draft)](https://www.aes.org/publications/standards/search.cfm?docID=96)
+- [AES67 Standard](https://www.aes.org/publications/standards/search.cfm?docID=96)
 - [PipeWire AES67 Wiki](https://gitlab.freedesktop.org/pipewire/pipewire/-/wikis/AES67)
-- [bondagit/aes67-linux-daemon](https://github.com/bondagit/aes67-linux-daemon)
 - [GStreamer RTP documentation](https://gstreamer.freedesktop.org/documentation/rtp/)
 - [linuxptp project](https://linuxptp.nwtime.org/)
 - [SAP RFC 2974](https://tools.ietf.org/html/rfc2974)

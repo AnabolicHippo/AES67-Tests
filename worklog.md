@@ -557,3 +557,115 @@ Browser <audio> element (Listen button)
 3. **Multicast works on Docker bridge networks** between containers on the same custom network — no need for host networking
 4. **`tcpserversink`** in GStreamer handles stream headers automatically, resending them to new TCP clients so Ogg/Vorbis streaming works correctly
 5. **`disown`** in bash removes a process from the job table so `wait -n` won't trigger if it exits — useful for non-critical background services
+
+---
+
+## Session: 2026-02-08 (Part 5) - Fix Dashboard & Audio Stream Pipeline
+
+### Problem
+
+After Part 4's changes, two issues remained:
+
+1. **Dashboard completely unresponsive** — Browsing to `http://localhost:8080` hung indefinitely. API, SSE, HTML, and audio endpoints all timed out despite the TCP connection succeeding.
+2. **Audio stream pipeline warning** — GStreamer's `tcpserversink` emitted: `WARNING: Pipeline construction is invalid, please add queues. Not enough buffering available for the processing deadline of 0:00:00.020000000`
+3. **Monitor state file race condition** — `[Errno 2] No such file or directory: '/monitor-data/state.json.tmp' -> '/monitor-data/state.json'`
+
+### Root Causes & Fixes
+
+#### Fix 1: Dashboard server was single-threaded (CRITICAL)
+
+**Root cause:** `dashboard_server.py` used Python's `HTTPServer`, which is single-threaded. `server.daemon_threads = True` has no effect without `ThreadingMixIn` — it's an attribute only used by the threading mixin. Since the SSE endpoint (`/events`) and audio proxy (`/audio`) both block indefinitely, any connected client would prevent ALL other requests from being served.
+
+Even with no browser connected, the server appeared to hang under Docker Desktop's port forwarding. After switching to threaded mode, all endpoints responded immediately.
+
+**Fix:** Replaced `HTTPServer` with a `ThreadingHTTPServer` using `ThreadingMixIn`:
+
+```python
+from socketserver import ThreadingMixIn
+
+class ThreadingHTTPServer(ThreadingMixIn, HTTPServer):
+    daemon_threads = True
+
+server = ThreadingHTTPServer(('0.0.0.0', MONITOR_PORT), DashboardHandler)
+```
+
+#### Fix 2: GStreamer audio stream pipeline needed queue elements
+
+**Root cause:** The `tcpserversink` is a network sink that may block when clients are slow or connecting. Without `queue` elements to decouple the live RTP source from the encoding and network sink stages, the pipeline couldn't buffer enough to meet the processing deadline.
+
+**Fix:** Added `rtpjitterbuffer`, `audioresample`, and two `queue` elements to the pipeline in `receiver/entrypoint.sh`:
+
+```bash
+gst-launch-1.0 \
+    udpsrc address=${MULTICAST_ADDR} port=${RTP_PORT} auto-multicast=true \
+        caps="application/x-rtp,..." \
+    ! rtpjitterbuffer latency=100 \
+    ! rtpL24depay \
+    ! audioconvert \
+    ! audioresample \
+    ! queue max-size-buffers=0 max-size-time=3000000000 max-size-bytes=0 \
+    ! vorbisenc quality=0.3 \
+    ! oggmux \
+    ! queue max-size-buffers=0 max-size-time=3000000000 max-size-bytes=0 \
+    ! tcpserversink host=0.0.0.0 port=${AUDIO_STREAM_PORT} \
+        recover-policy=keyframe sync-method=latest-keyframe
+```
+
+- `rtpjitterbuffer latency=100` — smooths out network jitter before decoding
+- Two `queue` elements with 3s time buffers — decouple source→encoder and encoder→network sink
+- `recover-policy=keyframe sync-method=latest-keyframe` — new browser clients receive Ogg stream headers and start from the latest data
+
+#### Fix 3: Monitor state file write race condition
+
+**Root cause:** Two threads (`on_level_message` callback and `check_no_signal` timer) both called `write_state()` concurrently. Both wrote to the same temp file path (`state.json.tmp`), so one thread's `os.replace()` could run after the other had already moved the file.
+
+**Fix:** Added a `file_write_lock` in `receiver/monitor/monitor.py` to serialize file operations:
+
+```python
+file_write_lock = threading.Lock()
+
+def write_state():
+    try:
+        with state_lock:
+            data = json.dumps(state)
+        with file_write_lock:
+            tmp = STATE_FILE + '.tmp'
+            with open(tmp, 'w') as f:
+                f.write(data)
+            os.replace(tmp, STATE_FILE)
+    except Exception as e:
+        print(f"[MONITOR] Error writing state: {e}", flush=True)
+```
+
+#### Fix 4: Receiver Dockerfile updates
+
+- Added `gstreamer1.0-plugins-bad` for additional codec/element support
+- Pre-created `/monitor-data` directory at build time
+- Updated `EXPOSE` to include port `8081/tcp` for the audio stream server
+
+### Verification
+
+After rebuilding, all endpoints work concurrently:
+
+| Endpoint | Response | Details |
+|----------|----------|---------|
+| `GET /` | 200 | Dashboard HTML loads |
+| `GET /api/state` | 200 | `{"status": "RECEIVING", "rms_left": -4.9, ...}` |
+| `GET /events` | 200 | SSE stream at ~7Hz with level data |
+| `GET /audio` | 200 | Ogg/Vorbis audio stream, `Content-Type: audio/ogg` |
+
+Cross-container audio proxy verified: dashboard connects to `receiver:8081`, receives valid Ogg data (starts with `OggS` magic bytes), and forwards to browser.
+
+### Files Modified
+
+1. `receiver/monitor/dashboard_server.py` — `ThreadingHTTPServer` replacing `HTTPServer`
+2. `receiver/entrypoint.sh` — Added `rtpjitterbuffer`, `queue` elements, `recover-policy`/`sync-method` to audio stream pipeline
+3. `receiver/monitor/monitor.py` — Added `file_write_lock` for thread-safe state file writes
+4. `receiver/Dockerfile` — Added `gstreamer1.0-plugins-bad`, pre-created `/monitor-data`, exposed port 8081
+
+### Key Lessons
+
+1. **Python's `HTTPServer` is single-threaded** — `daemon_threads = True` does nothing without `ThreadingMixIn`. Any blocking handler (SSE, streaming proxy) will freeze the entire server. Always use `ThreadingHTTPServer` when serving long-lived connections.
+2. **GStreamer `tcpserversink` requires queue elements** — Live sources connected directly to network sinks without buffering will produce "please add queues" warnings and fail to stream properly.
+3. **`os.replace()` race conditions** — When multiple threads write to the same temp file before calling `os.replace()`, the second thread's replace will fail because the first already moved the file. Use a lock around the entire write+replace operation.
+4. **`recover-policy=keyframe sync-method=latest-keyframe`** — Essential for Ogg/Vorbis streaming so that newly connecting clients receive the stream headers needed to begin decoding.
