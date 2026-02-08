@@ -1,0 +1,31 @@
+# =============================================================================
+# Manual AES67 RTP Source (fallback if SAP discovery doesn't work)
+# =============================================================================
+# Load this by copying to the conf.d directory.
+# This directly subscribes to the known multicast stream without waiting
+# for SAP discovery.
+# =============================================================================
+
+context.modules = [
+    {
+        name = libpipewire-module-rtp-source
+        args = {
+            # Must match the sender's multicast address
+            source.ip   = "239.69.0.1"
+            source.port = 5004
+
+            sess.latency.msec = 100
+
+            # Audio format must match the sender
+            audio.format   = "S24BE"
+            audio.rate     = 48000
+            audio.channels = 2
+
+            source.props = {
+                node.name        = "aes67-manual-source"
+                node.description = "AES67 Manual RTP Source"
+                media.class      = "Audio/Source"
+            }
+        }
+    }
+]
