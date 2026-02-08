@@ -31,8 +31,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     iputils-ping \
     tcpdump \
     net-tools \
-    # Python for verification scripts
+    # Python for verification scripts and monitor dashboard
     python3 \
+    python3-gi \
+    gir1.2-gstreamer-1.0 \
+    gir1.2-gst-plugins-base-1.0 \
     && rm -rf /var/lib/apt/lists/*
 
 # Create runtime directories
@@ -46,8 +49,12 @@ COPY pipewire-aes67.conf.d/    /etc/pipewire/pipewire-aes67.conf.d/
 COPY verify_stream.sh          /usr/local/bin/verify_stream.sh
 COPY entrypoint.sh             /entrypoint.sh
 
-RUN chmod +x /entrypoint.sh /usr/local/bin/verify_stream.sh
+# Copy monitor dashboard
+COPY monitor/                  /usr/local/lib/aes67-monitor/
 
-EXPOSE 5004/udp 9875/udp 319/udp 320/udp
+RUN chmod +x /entrypoint.sh /usr/local/bin/verify_stream.sh \
+             /usr/local/lib/aes67-monitor/monitor.py
+
+EXPOSE 5004/udp 9875/udp 319/udp 320/udp 8080/tcp
 
 CMD ["/entrypoint.sh"]

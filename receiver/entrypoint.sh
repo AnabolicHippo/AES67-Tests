@@ -84,11 +84,38 @@ timeout 3 tcpdump -i any -c 2 'udp port 9875' 2>&1 | grep -c "UDP" && \
     echo "[STATUS] ✓ SAP announcements detected" || \
     echo "[STATUS] ⏳ No SAP announcements yet"
 
+# ---- Start Monitor (level writer) ----
+echo "[MON]  Starting audio level monitor..."
+python3 /usr/local/lib/aes67-monitor/monitor.py &
+MONITOR_PID=$!
+sleep 1
+echo "[MON]  Monitor started (PID: $MONITOR_PID)"
+
+# ---- Start audio stream server (Ogg/Vorbis for dashboard listen) ----
+AUDIO_STREAM_PORT=${AUDIO_STREAM_PORT:-8081}
+echo "[AUDIO] Starting audio stream server on port $AUDIO_STREAM_PORT..."
+gst-launch-1.0 \
+    udpsrc address=${MULTICAST_ADDR} port=${RTP_PORT} auto-multicast=true \
+        caps="application/x-rtp,media=audio,clock-rate=${SAMPLE_RATE},encoding-name=L24,channels=${CHANNELS},payload=96" \
+    ! rtpL24depay \
+    ! audioconvert \
+    ! vorbisenc quality=0.3 \
+    ! oggmux \
+    ! tcpserversink host=0.0.0.0 port=${AUDIO_STREAM_PORT} \
+    &
+AUDIO_PID=$!
+disown $AUDIO_PID  # non-critical: don't let this crash the receiver
+echo "[AUDIO] Stream server started (PID: $AUDIO_PID)"
+
 echo ""
 echo "=============================================="
 echo "  AES67 receiver is running!"
 echo "  PTP Slave PID:  $PTP_PID"
 echo "  PipeWire PID:   $PW_PID"
+echo "  Monitor PID:    $MONITOR_PID"
+echo "  Audio Stream:   port $AUDIO_STREAM_PORT (PID: $AUDIO_PID)"
+echo ""
+echo "  Dashboard: http://localhost:8080"
 echo ""
 echo "  To verify the stream, run:"
 echo "    docker exec aes67-receiver /usr/local/bin/verify_stream.sh"
@@ -110,7 +137,7 @@ echo ""
 # ---- Handle shutdown ----
 cleanup() {
     echo "[SHUTDOWN] Stopping all services..."
-    kill $PW_PID $PTP_PID ${DBUS_PID:-} 2>/dev/null || true
+    kill $AUDIO_PID $MONITOR_PID $PW_PID $PTP_PID ${DBUS_PID:-} 2>/dev/null || true
     wait
     echo "[SHUTDOWN] Done."
 }

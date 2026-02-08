@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AES67 Receiver Monitor</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: #1a1a2e;
+    color: #e0e0e0;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 20px;
+  }
+
+  h1 {
+    font-size: 1.4em;
+    font-weight: 300;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    color: #8888cc;
+    margin-bottom: 20px;
+  }
+
+  /* Status badge */
+  .status-bar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 24px;
+  }
+
+  .status-badge {
+    padding: 6px 18px;
+    border-radius: 20px;
+    font-size: 0.85em;
+    font-weight: 600;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    transition: all 0.3s;
+  }
+
+  .status-RECEIVING { background: #0d4d2e; color: #4cff8e; border: 1px solid #2a8c54; }
+  .status-SILENCE   { background: #4d3d0d; color: #ffcc4c; border: 1px solid #8c7a2a; }
+  .status-NO_SIGNAL { background: #4d0d0d; color: #ff4c4c; border: 1px solid #8c2a2a; }
+
+  .status-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    transition: background 0.3s;
+  }
+
+  .dot-RECEIVING { background: #4cff8e; box-shadow: 0 0 8px #4cff8e; }
+  .dot-SILENCE   { background: #ffcc4c; box-shadow: 0 0 8px #ffcc4c; }
+  .dot-NO_SIGNAL { background: #ff4c4c; box-shadow: 0 0 8px #ff4c4c; }
+
+  /* Meter container */
+  .meters {
+    display: flex;
+    gap: 40px;
+    margin-bottom: 30px;
+    align-items: flex-end;
+  }
+
+  .meter-group {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .meter-label {
+    font-size: 0.9em;
+    color: #aaa;
+    font-weight: 600;
+    letter-spacing: 1px;
+  }
+
+  .meter-wrap {
+    position: relative;
+    width: 50px;
+    height: 300px;
+    background: #111122;
+    border-radius: 4px;
+    border: 1px solid #333;
+    overflow: hidden;
+  }
+
+  .meter-fill {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    transition: height 0.1s linear;
+    border-radius: 0 0 3px 3px;
+  }
+
+  .meter-peak {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 2px;
+    background: #fff;
+    transition: bottom 0.05s linear;
+    box-shadow: 0 0 4px rgba(255,255,255,0.5);
+  }
+
+  /* Scale markings */
+  .meter-scale {
+    position: absolute;
+    top: 0;
+    right: -30px;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    font-size: 0.65em;
+    color: #666;
+    pointer-events: none;
+  }
+
+  .db-readout {
+    text-align: center;
+    font-size: 0.8em;
+    font-family: 'Consolas', 'Courier New', monospace;
+    color: #ccc;
+    min-width: 80px;
+  }
+
+  .db-readout .value {
+    font-size: 1.4em;
+    font-weight: bold;
+  }
+
+  .db-readout .label {
+    font-size: 0.75em;
+    color: #888;
+    text-transform: uppercase;
+  }
+
+  /* Stream info panel */
+  .info-panel {
+    background: #111122;
+    border: 1px solid #2a2a44;
+    border-radius: 8px;
+    padding: 16px 24px;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 12px 24px;
+    width: 100%;
+    max-width: 700px;
+  }
+
+  .info-item {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .info-item .info-label {
+    font-size: 0.7em;
+    color: #666;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    margin-bottom: 2px;
+  }
+
+  .info-item .info-value {
+    font-family: 'Consolas', 'Courier New', monospace;
+    font-size: 0.95em;
+    color: #ccc;
+  }
+
+  /* Listen button */
+  .listen-section {
+    margin-bottom: 24px;
+  }
+
+  .listen-btn {
+    background: #1a3a5c;
+    color: #7cb8ff;
+    border: 1px solid #2a5a8c;
+    border-radius: 24px;
+    padding: 10px 28px;
+    font-size: 0.95em;
+    font-weight: 600;
+    letter-spacing: 1px;
+    cursor: pointer;
+    transition: all 0.2s;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .listen-btn:hover {
+    background: #1f4a72;
+    border-color: #3a7abc;
+  }
+
+  .listen-btn.active {
+    background: #0d4d2e;
+    color: #4cff8e;
+    border-color: #2a8c54;
+  }
+
+  .listen-btn.active:hover {
+    background: #0a3d24;
+  }
+
+  .listen-icon {
+    font-size: 1.1em;
+  }
+
+  /* Connection status */
+  .connection-status {
+    margin-top: 16px;
+    font-size: 0.75em;
+    color: #555;
+  }
+</style>
+</head>
+<body>
+
+<h1>AES67 Receiver Monitor</h1>
+
+<div class="status-bar">
+  <div class="status-dot dot-NO_SIGNAL" id="statusDot"></div>
+  <div class="status-badge status-NO_SIGNAL" id="statusBadge">NO SIGNAL</div>
+</div>
+
+<div class="meters">
+  <!-- Left channel -->
+  <div class="meter-group">
+    <div class="meter-label">L</div>
+    <div class="meter-wrap">
+      <div class="meter-fill" id="meterL"></div>
+      <div class="meter-peak" id="peakL" style="bottom: 0"></div>
+      <div class="meter-scale">
+        <span>0</span>
+        <span>-12</span>
+        <span>-24</span>
+        <span>-36</span>
+        <span>-48</span>
+        <span>-60</span>
+      </div>
+    </div>
+    <div class="db-readout">
+      <div><span class="label">RMS</span></div>
+      <div><span class="value" id="rmsL">-&#8734;</span> <span class="label">dB</span></div>
+      <div style="margin-top:4px"><span class="label">Peak</span></div>
+      <div><span class="value" id="peakLval">-&#8734;</span> <span class="label">dB</span></div>
+    </div>
+  </div>
+
+  <!-- Right channel -->
+  <div class="meter-group">
+    <div class="meter-label">R</div>
+    <div class="meter-wrap">
+      <div class="meter-fill" id="meterR"></div>
+      <div class="meter-peak" id="peakR" style="bottom: 0"></div>
+      <div class="meter-scale">
+        <span>0</span>
+        <span>-12</span>
+        <span>-24</span>
+        <span>-36</span>
+        <span>-48</span>
+        <span>-60</span>
+      </div>
+    </div>
+    <div class="db-readout">
+      <div><span class="label">RMS</span></div>
+      <div><span class="value" id="rmsR">-&#8734;</span> <span class="label">dB</span></div>
+      <div style="margin-top:4px"><span class="label">Peak</span></div>
+      <div><span class="value" id="peakRval">-&#8734;</span> <span class="label">dB</span></div>
+    </div>
+  </div>
+</div>
+
+<div class="listen-section">
+  <button class="listen-btn" id="listenBtn" onclick="toggleListen()">
+    <span class="listen-icon" id="listenIcon">&#9654;</span>
+    <span id="listenLabel">Listen</span>
+  </button>
+  <audio id="audioPlayer" preload="none"></audio>
+</div>
+
+<div class="info-panel">
+  <div class="info-item">
+    <span class="info-label">Multicast</span>
+    <span class="info-value" id="infoMulticast">--</span>
+  </div>
+  <div class="info-item">
+    <span class="info-label">Format</span>
+    <span class="info-value" id="infoFormat">--</span>
+  </div>
+  <div class="info-item">
+    <span class="info-label">Sample Rate</span>
+    <span class="info-value" id="infoRate">--</span>
+  </div>
+  <div class="info-item">
+    <span class="info-label">Packets</span>
+    <span class="info-value" id="infoPackets">0</span>
+  </div>
+  <div class="info-item">
+    <span class="info-label">Uptime</span>
+    <span class="info-value" id="infoUptime">0s</span>
+  </div>
+  <div class="info-item">
+    <span class="info-label">Status</span>
+    <span class="info-value" id="infoStatus">--</span>
+  </div>
+</div>
+
+<div class="connection-status" id="connStatus">Connecting...</div>
+
+<script>
+(function() {
+  // DOM refs
+  const statusDot = document.getElementById('statusDot');
+  const statusBadge = document.getElementById('statusBadge');
+  const meterL = document.getElementById('meterL');
+  const meterR = document.getElementById('meterR');
+  const peakL = document.getElementById('peakL');
+  const peakR = document.getElementById('peakR');
+  const rmsLEl = document.getElementById('rmsL');
+  const rmsREl = document.getElementById('rmsR');
+  const peakLval = document.getElementById('peakLval');
+  const peakRval = document.getElementById('peakRval');
+  const infoMulticast = document.getElementById('infoMulticast');
+  const infoFormat = document.getElementById('infoFormat');
+  const infoRate = document.getElementById('infoRate');
+  const infoPackets = document.getElementById('infoPackets');
+  const infoUptime = document.getElementById('infoUptime');
+  const infoStatus = document.getElementById('infoStatus');
+  const connStatus = document.getElementById('connStatus');
+
+  // Convert dB to percentage height (0dB=100%, -60dB=0%)
+  function dbToPercent(db) {
+    if (db <= -60) return 0;
+    if (db >= 0) return 100;
+    return ((db + 60) / 60) * 100;
+  }
+
+  // Get gradient color for meter fill based on level
+  function getMeterGradient(percent) {
+    // Green at bottom, yellow in middle, red at top
+    return `linear-gradient(to top,
+      #1a8c3a 0%,
+      #2ecc40 30%,
+      #f1c40f 70%,
+      #e74c3c 90%,
+      #ff1744 100%)`;
+  }
+
+  // Format dB value
+  function fmtDb(val) {
+    if (val <= -90) return '-\u221E';
+    return val.toFixed(1);
+  }
+
+  // Format uptime
+  function fmtUptime(seconds) {
+    const h = Math.floor(seconds / 3600);
+    const m = Math.floor((seconds % 3600) / 60);
+    const s = Math.floor(seconds % 60);
+    if (h > 0) return `${h}h ${m}m ${s}s`;
+    if (m > 0) return `${m}m ${s}s`;
+    return `${s}s`;
+  }
+
+  function updateUI(data) {
+    // Status
+    const status = data.status || 'NO_SIGNAL';
+    statusDot.className = 'status-dot dot-' + status;
+    statusBadge.className = 'status-badge status-' + status;
+    statusBadge.textContent = status.replace('_', ' ');
+
+    // Meters
+    const lPercent = dbToPercent(data.rms_left);
+    const rPercent = dbToPercent(data.rms_right);
+    const lPeakPercent = dbToPercent(data.peak_left);
+    const rPeakPercent = dbToPercent(data.peak_right);
+
+    meterL.style.height = lPercent + '%';
+    meterL.style.background = getMeterGradient(lPercent);
+    meterR.style.height = rPercent + '%';
+    meterR.style.background = getMeterGradient(rPercent);
+
+    peakL.style.bottom = lPeakPercent + '%';
+    peakR.style.bottom = rPeakPercent + '%';
+
+    // dB readouts
+    rmsLEl.textContent = fmtDb(data.rms_left);
+    rmsREl.textContent = fmtDb(data.rms_right);
+    peakLval.textContent = fmtDb(data.peak_left);
+    peakRval.textContent = fmtDb(data.peak_right);
+
+    // Info panel
+    infoMulticast.textContent = data.multicast_addr + ':' + data.rtp_port;
+    infoFormat.textContent = 'L24 / ' + data.channels + 'ch';
+    infoRate.textContent = (data.sample_rate / 1000) + ' kHz';
+    infoPackets.textContent = data.packet_count.toLocaleString();
+    infoStatus.textContent = status.replace('_', ' ');
+
+    // Uptime
+    const uptime = Date.now() / 1000 - data.start_time;
+    infoUptime.textContent = fmtUptime(uptime);
+  }
+
+  // Listen button
+  const listenBtn = document.getElementById('listenBtn');
+  const listenIcon = document.getElementById('listenIcon');
+  const listenLabel = document.getElementById('listenLabel');
+  const audioPlayer = document.getElementById('audioPlayer');
+  let listening = false;
+
+  window.toggleListen = function() {
+    if (listening) {
+      audioPlayer.pause();
+      audioPlayer.removeAttribute('src');
+      audioPlayer.load();
+      listenBtn.classList.remove('active');
+      listenIcon.innerHTML = '&#9654;';
+      listenLabel.textContent = 'Listen';
+      listening = false;
+    } else {
+      audioPlayer.src = '/audio';
+      audioPlayer.play().catch(function() {});
+      listenBtn.classList.add('active');
+      listenIcon.innerHTML = '&#9632;';
+      listenLabel.textContent = 'Stop';
+      listening = true;
+    }
+  };
+
+  // SSE connection with auto-reconnect
+  function connect() {
+    connStatus.textContent = 'Connecting...';
+    const evtSource = new EventSource('/events');
+
+    evtSource.onopen = function() {
+      connStatus.textContent = 'Connected';
+    };
+
+    evtSource.onmessage = function(e) {
+      try {
+        const data = JSON.parse(e.data);
+        updateUI(data);
+      } catch (err) {
+        // ignore parse errors
+      }
+    };
+
+    evtSource.onerror = function() {
+      connStatus.textContent = 'Disconnected - reconnecting...';
+      evtSource.close();
+      setTimeout(connect, 2000);
+    };
+  }
+
+  connect();
+})();
+</script>
+
+</body>
+</html>

@@ -1,14 +1,15 @@
 # =============================================================================
-# AES67 Docker Test Lab (Host Network Mode)
+# AES67 Docker Test Lab (Bridge Network with Multicast)
 # =============================================================================
-# Two containers using host networking for proper multicast support:
-#   1. sender   – GStreamer generates a 1kHz test tone as AES67 RTP multicast
+# Three containers on a shared bridge network for multicast support:
+#   1. sender   – GStreamer sends AES67 RTP multicast
 #                  + PTP grandmaster + SAP announcement
 #   2. receiver – PipeWire receives the AES67 stream via SAP discovery
-#                  + PTP slave
+#                  + PTP slave + audio stream server for dashboard
+#   3. dashboard – Web UI for monitoring receiver audio levels + listen
 #
-# Using --network=host to bypass Docker's bridge network multicast limitations.
-# Both containers share the host's network namespace.
+# Uses a custom bridge network so containers can multicast to each other
+# while Docker Desktop properly forwards ports to Windows.
 # =============================================================================
 
 services:
@@ -21,10 +22,13 @@ services:
       dockerfile: Dockerfile
     container_name: aes67-sender
     hostname: aes67-sender
-    network_mode: host
+    networks:
+      - aes67-net
     cap_add:
       - NET_ADMIN          # needed for multicast / IGMP
       - SYS_NICE           # real-time scheduling
+    ports:
+      - "15004:15004/udp"  # external audio input from Windows
     volumes:
       - ./scripts:/scripts:ro
       - ./audio-input:/audio-input    # for receiving audio from Windows
@@ -36,6 +40,9 @@ services:
       - ENCODING=L24
       - STREAM_NAME=AES67-GStreamer-TestTone
       - PTP_DOMAIN=0
+      - AUDIO_SOURCE=external      # tone | external | file
+      # - AUDIO_FILE=/audio-input/test-audio.wav  # used when AUDIO_SOURCE=file
+      # - UDP_PORT=15004                          # used when AUDIO_SOURCE=external
     command: /entrypoint.sh
 
   # -------------------------------------------------------------------------
@@ -47,20 +54,55 @@ services:
       dockerfile: Dockerfile
     container_name: aes67-receiver
     hostname: aes67-receiver
-    network_mode: host
+    networks:
+      - aes67-net
     cap_add:
       - NET_ADMIN
       - SYS_NICE
     volumes:
       - ./scripts:/scripts:ro
       - receiver-data:/data       # persist captured audio for inspection
+      - monitor-data:/monitor-data  # shared with dashboard
     environment:
       - PTP_DOMAIN=0
-      # With host networking, use localhost or let PTP auto-discover
-      - PTP_MASTER_IP=127.0.0.1
+      - PTP_MASTER_IP=sender       # Docker DNS resolves to sender container
+      - MULTICAST_ADDR=239.69.0.1
+      - RTP_PORT=5004
+      - SAMPLE_RATE=48000
+      - CHANNELS=2
+      - MONITOR_STATE_FILE=/monitor-data/state.json
     depends_on:
       - sender
     command: /entrypoint.sh
 
+  # -------------------------------------------------------------------------
+  # Dashboard – Web UI for monitoring audio levels + listen feature
+  # On the same bridge network as receiver to proxy the audio stream
+  # -------------------------------------------------------------------------
+  dashboard:
+    build:
+      context: ./receiver/monitor
+      dockerfile: Dockerfile
+    container_name: aes67-dashboard
+    networks:
+      - aes67-net
+    ports:
+      - "8080:8080"
+    volumes:
+      - monitor-data:/monitor-data:ro
+    environment:
+      - MONITOR_PORT=8080
+      - MONITOR_STATE_FILE=/monitor-data/state.json
+      - AUDIO_STREAM_HOST=receiver  # receiver's audio stream server
+      - AUDIO_STREAM_PORT=8081
+    depends_on:
+      - receiver
+    restart: unless-stopped
+
+networks:
+  aes67-net:
+    driver: bridge
+
 volumes:
   receiver-data:
+  monitor-data:

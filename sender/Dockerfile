@@ -23,12 +23,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy configuration and scripts
-COPY ptp4l-master.conf /etc/ptp/ptp4l-master.conf
-COPY sap_announcer.py  /usr/local/bin/sap_announcer.py
-COPY entrypoint.sh     /entrypoint.sh
+COPY ptp4l-master.conf        /etc/ptp/ptp4l-master.conf
+COPY sap_announcer.py         /usr/local/bin/sap_announcer.py
+COPY stream_from_external.sh  /usr/local/bin/stream_from_external.sh
+COPY play_file.sh             /usr/local/bin/play_file.sh
+COPY entrypoint.sh            /entrypoint.sh
 
-RUN chmod +x /entrypoint.sh /usr/local/bin/sap_announcer.py
+RUN chmod +x /entrypoint.sh /usr/local/bin/sap_announcer.py \
+             /usr/local/bin/stream_from_external.sh \
+             /usr/local/bin/play_file.sh
 
-EXPOSE 5004/udp 9875/udp 319/udp 320/udp
+EXPOSE 5004/udp 9875/udp 319/udp 320/udp 15004/udp
 
 CMD ["/entrypoint.sh"]

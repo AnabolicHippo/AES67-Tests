@@ -1,7 +1,7 @@
 #!/bin/bash
 # =============================================================================
 # AES67 Sender Entrypoint
-# Starts: PTP Grandmaster → SAP Announcer → GStreamer RTP sender
+# Starts: PTP Grandmaster → SAP Announcer → Audio source (tone/external/file)
 # =============================================================================
 set -e
 
@@ -41,20 +41,9 @@ SAP_PID=$!
 sleep 1
 echo "[SAP]  Announcer started (PID: $SAP_PID)"
 
-# ---- Build and launch GStreamer pipeline ----
-# AES67 specifies:
-#   - L24 (24-bit linear PCM, big-endian) or L16
-#   - 48kHz sample rate (also 96kHz allowed)
-#   - 1ms packet time (= 48 samples/packet at 48kHz)
-#   - RTP payload type 96 (dynamic)
-#   - Multicast delivery
-#
-# GStreamer pipeline:
-#   audiotestsrc → audioconvert → S24BE → rtpL24pay → UDP multicast
-#
-# We generate a 1kHz sine wave test tone.
-
-echo "[GST]  Starting GStreamer AES67 sender..."
+# ---- Select audio source ----
+AUDIO_SOURCE="${AUDIO_SOURCE:-tone}"
+echo "[GST]  Audio source mode: $AUDIO_SOURCE"
 echo "[GST]  Stream: ${ENCODING}/${SAMPLE_RATE}/${CHANNELS}"
 echo "[GST]  Target: ${MULTICAST_ADDR}:${RTP_PORT}"
 
@@ -63,26 +52,54 @@ FPP=$((SAMPLE_RATE / 1000))
 echo "[GST]  Frames per packet: $FPP (${FPP} samples = 1ms)"
 
 # For L24, each sample is 3 bytes × channels
-# MTU should accommodate: 12 (RTP header) + FPP * 3 * CHANNELS
 PAYLOAD_SIZE=$((FPP * 3 * CHANNELS))
 echo "[GST]  RTP payload size per packet: $PAYLOAD_SIZE bytes"
 
-gst-launch-1.0 -v \
-    audiotestsrc freq=1000 is-live=true \
-    ! "audio/x-raw,format=S24BE,rate=${SAMPLE_RATE},channels=${CHANNELS},layout=interleaved" \
-    ! audioconvert \
-    ! "audio/x-raw,format=S24BE,rate=${SAMPLE_RATE},channels=${CHANNELS},layout=interleaved" \
-    ! rtpL24pay pt=96 min-ptime="${PTIME_NS:-1000000}" max-ptime="${PTIME_NS:-1000000}" \
-    ! "application/x-rtp,media=audio,clock-rate=${SAMPLE_RATE},encoding-name=L24,channels=${CHANNELS},payload=96" \
-    ! udpsink host="${MULTICAST_ADDR}" port="${RTP_PORT}" auto-multicast=true \
-          multicast-iface="$IFACE" ttl=32 sync=true \
-    &
-GST_PID=$!
+case "$AUDIO_SOURCE" in
+    tone)
+        # Generate a 1kHz sine wave test tone
+        echo "[GST]  Starting GStreamer AES67 sender (test tone)..."
+        gst-launch-1.0 -v \
+            audiotestsrc freq=1000 is-live=true \
+            ! "audio/x-raw,format=S24BE,rate=${SAMPLE_RATE},channels=${CHANNELS},layout=interleaved" \
+            ! audioconvert \
+            ! "audio/x-raw,format=S24BE,rate=${SAMPLE_RATE},channels=${CHANNELS},layout=interleaved" \
+            ! rtpL24pay pt=96 min-ptime="${PTIME_NS:-1000000}" max-ptime="${PTIME_NS:-1000000}" \
+            ! "application/x-rtp,media=audio,clock-rate=${SAMPLE_RATE},encoding-name=L24,channels=${CHANNELS},payload=96" \
+            ! udpsink host="${MULTICAST_ADDR}" port="${RTP_PORT}" auto-multicast=true \
+                  multicast-iface="$IFACE" ttl=32 sync=true \
+            &
+        GST_PID=$!
+        ;;
+
+    external)
+        # Receive raw PCM from external UDP source (e.g., Windows audio via FFmpeg)
+        echo "[GST]  Starting external audio receiver on UDP port ${UDP_PORT:-15004}..."
+        /usr/local/bin/stream_from_external.sh &
+        GST_PID=$!
+        ;;
+
+    file)
+        # Play an audio file
+        AUDIO_FILE="${AUDIO_FILE:-/audio-input/test-audio.wav}"
+        echo "[GST]  Starting file playback: $AUDIO_FILE..."
+        /usr/local/bin/play_file.sh "$AUDIO_FILE" &
+        GST_PID=$!
+        ;;
+
+    *)
+        echo "[ERROR] Unknown AUDIO_SOURCE: $AUDIO_SOURCE"
+        echo "[ERROR] Valid options: tone, external, file"
+        exit 1
+        ;;
+esac
+
 echo "[GST]  GStreamer started (PID: $GST_PID)"
 
 echo ""
 echo "=============================================="
 echo "  AES67 sender is running!"
+echo "  Audio source:      $AUDIO_SOURCE"
 echo "  PTP Master PID:    $PTP_PID"
 echo "  SAP Announcer PID: $SAP_PID"
 echo "  GStreamer PID:     $GST_PID"

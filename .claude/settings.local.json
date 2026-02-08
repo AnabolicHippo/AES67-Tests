@@ -27,7 +27,15 @@
       "Bash(__NEW_LINE_9a6ef148deee0007__ echo \"=== Capturing 20 seconds of Windows audio via Stereo Mix ===\")",
       "Bash(__NEW_LINE_9a6ef148deee0007__ \"$FFMPEG\" -y -f dshow -i \"audio=Stereo Mix\" -t 20 -ar 48000 -ac 2 -c:a pcm_s16le \"D:/Work Tests/AES67 Tests/audio-input/my-music.wav\")",
       "Bash(__NEW_LINE_9a6ef148deee0007__ echo \"\")",
-      "Bash(start \"\" \"D:\\\\Work Tests\\\\AES67 Tests\\\\aes67-music-recording.wav\")"
+      "Bash(start \"\" \"D:\\\\Work Tests\\\\AES67 Tests\\\\aes67-music-recording.wav\")",
+      "Bash(git -C \"D:\\\\Work Tests\\\\AES67 Tests\" log --oneline --all)",
+      "Bash(docker compose up:*)",
+      "Bash(docker compose:*)",
+      "Bash(powershell:*)",
+      "Bash(wsl --list:*)",
+      "Bash(wsl -d docker-desktop -- sh -c \"wget -qO- http://localhost:8080/ | head -c 100\")",
+      "Bash(wsl -d docker-desktop -- ss -tlnp)",
+      "Bash(wsl:*)"
     ]
   }
 }
